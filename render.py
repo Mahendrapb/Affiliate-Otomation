@@ -1,11 +1,11 @@
 import asyncio
+import base64
 import json
 import os
 import subprocess
-import sys
+import urllib.request
 import edge_tts
 
-# Ambil data yang dikirim dari Google Apps Script
 payload = json.loads(os.environ.get("CONTENT_PAYLOAD", "{}"))
 row_id = payload.get("id", "PRD-TEST")
 hook = payload.get("hook", "Cek produk keren ini!")
@@ -14,18 +14,16 @@ cta = "Cek link di bio / deskripsi!"
 
 audio_file = "voice.mp3"
 output_video = f"{row_id}.mp4"
+upload_url = os.environ.get("GAS_UPLOAD_URL", "")
 
 async def buat_suara():
-    # Suara Indonesia ramah & natural
     voice = "id-ID-GadisNeural"
     communicate = edge_tts.Communicate(skrip, voice)
     await communicate.save(audio_file)
 
 def render_video():
-    # Bersihkan teks untuk FFmpeg drawtext
     teks_aman = hook.replace("'", "").replace(":", "").replace("\n", " ")[:60]
     cta_aman = cta.replace("'", "").replace(":", "")
-
     cmd = [
         "ffmpeg", "-y",
         "-f", "lavfi", "-i", "color=c=0x111827:s=1080x1920:r=30",
@@ -44,7 +42,27 @@ def render_video():
     subprocess.run(cmd, check=True)
     print(f"Video selesai dibuat: {output_video}")
 
+def upload_ke_drive():
+    if not upload_url:
+        print("GAS_UPLOAD_URL belum diisi, melewati upload.")
+        return
+    with open(output_video, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("utf-8")
+    data = json.dumps({
+        "id": row_id,
+        "filename": output_video,
+        "file_base64": b64
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        upload_url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+    with urllib.request.urlopen(req) as res:
+        print("Respon Drive:", res.read().decode("utf-8"))
+
 if __name__ == "__main__":
     asyncio.run(buat_suara())
     render_video()
-  
+    upload_ke_drive()
