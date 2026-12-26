@@ -27,6 +27,7 @@ jobs:
         env:
           CONTENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
           GAS_UPLOAD_URL: ${{ secrets.GAS_UPLOAD_URL }}
+          SHOPEE_AFFILIATE_ID: ${{ secrets.SHOPEE_AFFILIATE_ID }}
         run: |
           python render.py
 
