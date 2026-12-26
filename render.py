@@ -111,4 +111,4 @@ ACCENT_2 = (56, 189, 248)  # Biru Muda
 CARD_BG = (255, 255, 255)  # Kartu putih bersih
 TEXT_DARK = (15, 23, 42)
 TEXT_MUTED = (71, 85, 105)
-TEXT_WHITE = (248, 250
+TEXT_WHITE = (248, 250, 252)
