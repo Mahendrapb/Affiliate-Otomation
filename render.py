@@ -259,6 +259,8 @@ if gas_url:
         "filename": output_mp4,
         "mimeType": "video/mp4",
         "base64": b64_video,
+        "data": b64_video,
+        "fileBase64": b64_video,
         "row": sheet_row,
         "linkAffiliate": link_affiliate
     }
