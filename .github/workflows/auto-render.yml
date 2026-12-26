@@ -1,0 +1,36 @@
+name: Auto Render Video Affiliate
+
+on:
+  repository_dispatch:
+    types: [approve_video]
+  workflow_dispatch: # Supaya bisa dites manual 1 klik di tab Actions
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Edge-TTS dan FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install edge-tts
+
+      - name: Render Video 9:16
+        env:
+          CONTENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          python render.py
+
+      - name: Simpan hasil video (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-affiliate-mp4
+          path: "*.mp4"
