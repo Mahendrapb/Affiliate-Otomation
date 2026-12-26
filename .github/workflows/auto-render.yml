@@ -26,6 +26,7 @@ jobs:
       - name: Render Video 9:16
         env:
           CONTENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          GAS_UPLOAD_URL: ${{ secrets.GAS_UPLOAD_URL }}
         run: |
           python render.py
 
