@@ -3,11 +3,13 @@ import base64
 import json
 import os
 import subprocess
+import urllib.parse
 import urllib.request
 import edge_tts
 
 payload = json.loads(os.environ.get("CONTENT_PAYLOAD", "{}"))
 row_id = payload.get("id", "PRD-TEST")
+nama_produk = payload.get("nama_produk", "")
 hook = payload.get("hook", "Cek produk keren ini!")
 skrip = payload.get("skrip", "Ini adalah video uji coba otomatis.")
 cta = "Cek link di bio / deskripsi!"
@@ -15,6 +17,13 @@ cta = "Cek link di bio / deskripsi!"
 audio_file = "voice.mp3"
 output_video = f"{row_id}.mp4"
 upload_url = os.environ.get("GAS_UPLOAD_URL", "")
+shopee_aff_id = os.environ.get("SHOPEE_AFFILIATE_ID", "")
+
+# Buat link pencarian produk Shopee dengan parameter Affiliate ID
+link_affiliate = ""
+if shopee_aff_id and nama_produk:
+    query = urllib.parse.quote(nama_produk)
+    link_affiliate = f"https://shopee.co.id/search?keyword={query}&af_id={shopee_aff_id}"
 
 async def buat_suara():
     voice = "id-ID-GadisNeural"
@@ -51,7 +60,8 @@ def upload_ke_drive():
     data = json.dumps({
         "id": row_id,
         "filename": output_video,
-        "file_base64": b64
+        "file_base64": b64,
+        "link_affiliate": link_affiliate
     }).encode("utf-8")
     req = urllib.request.Request(
         upload_url,
