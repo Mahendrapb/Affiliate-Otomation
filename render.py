@@ -1,236 +1,114 @@
-import asyncio
-import base64
-import json
 import os
 import re
-import subprocess
-import urllib.parse
-import asyncio
-import base64
 import json
-import os
-import re
-import subprocess
+import base64
+import asyncio
 import textwrap
+import subprocess
 import urllib.parse
-import urllib.request
+import requests
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
-payload = json.loads(os.environ.get("CONTENT_PAYLOAD", "{}"))
-row_id = payload.get("id", "PRD-TEST")
-nama_produk = payload.get("nama_produk", "Rekomendasi Produk Terbaik")
-hook = payload.get("hook", "Cek produk rekomendasi ini!")
-skrip = payload.get("skrip", "Ini adalah video uji coba otomatis.")
-cta = "Cek link di bio / deskripsi!"
+# ==========================================
+# 1. AMBIL DATA DARI GITHUB ACTIONS EVENT
+# ==========================================
+event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+payload = {}
+if event_path and os.path.exists(event_path):
+    with open(event_path, "r", encoding="utf-8") as f:
+        event_data = json.load(f)
+        payload = event_data.get("client_payload", {})
 
-audio_file = "voice.mp3"
-bg_image = "frame.png"
-output_video = f"{row_id}.mp4"
-upload_url = os.environ.get("GAS_UPLOAD_URL", "")
-shopee_aff_id = os.environ.get("SHOPEE_AFFILIATE_ID", "")
+row_id = str(payload.get("id", "PRD-TEST")).strip()
+nama_produk = str(payload.get("nama_produk", "Produk Rekomendasi")).strip()
+hook = str(payload.get("hook", "Cek produk keren ini sekarang!")).strip()
+skrip = str(payload.get("skrip", hook)).strip()
+sheet_row = payload.get("row", 2)
 
-link_affiliate = ""
-if shopee_aff_id and nama_produk:
-    query = urllib.parse.quote(nama_produk)
-    link_affiliate = f"https://shopee.co.id/search?keyword={query}&af_id={shopee_aff_id}"
+gas_url = os.environ.get("GAS_UPLOAD_URL", "").strip()
+shopee_aff_id = os.environ.get("SHOPEE_AFFILIATE_ID", "").strip()
 
-def bersihkan_teks(teks):
-    teks = re.sub(r"[^a-zA-Z0-9\s.,?!&-]", "", str(teks))
-    return re.sub(r"\s+", " ", teks).strip()
+# Rakit Link Affiliate Shopee otomatis
+encoded_produk = urllib.parse.quote(nama_produk)
+if shopee_aff_id:
+    link_affiliate = f"https://shopee.co.id/search?keyword={encoded_produk}&af_id={shopee_aff_id}"
+else:
+    link_affiliate = f"https://shopee.co.id/search?keyword={encoded_produk}"
 
-async def buat_suara():
-    voice = "id-ID-GadisNeural"
-    teks_suara = skrip.strip() if skrip.strip() else "Ini adalah video uji coba otomatis."
-    communicate = edge_tts.Communicate(teks_suara, voice)
-    await communicate.save(audio_file)
-    if not os.path.exists(audio_file) or os.path.getsize(audio_file) == 0:
-        raise RuntimeError("Audio Edge-TTS gagal dibuat (0 KB).")
+print(f"Memproses: {row_id} | Produk: {nama_produk}")
 
-def buat_gambar_slide():
-    W, H = 1080, 1920
-    img = Image.new("RGB", (W, H), (15, 23, 42))
-    draw = ImageDraw.Draw(img)
+# ==========================================
+# 2. PEMBERSIH TEKS & FONT HELPER
+# ==========================================
+def clean_text(t: str) -> str:
+    # Hapus emoji / simbol non-BMP yang tidak didukung font standar Linux
+    t = re.sub(r"[^\x00-\x7F\u00C0-\u024F\u2000-\u206F]+", " ", str(t))
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
 
-    # Gradasi latar modern (gelap biru -> slate)
-    for y in range(H):
-        r = int(15 + (30 - 15) * (y / H))
-        g = int(23 + (41 - 23) * (y / H))
-        b = int(42 + (59 - 42) * (y / H))
-        draw.line([(0, y), (W, y)], fill=(r, g, b))
-
-    # Load font bawaan Linux (DejaVuSans-Bold)
-    font_path_bold = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    font_path_reg = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    font_badge = ImageFont.truetype(font_path_bold, 38)
-    font_hook = ImageFont.truetype(font_path_bold, 68)
-    font_prod = ImageFont.truetype(font_path_reg, 46)
-    font_cta = ImageFont.truetype(font_path_bold, 44)
-
-    # 1. Badge atas
-    badge_text = "REKOMENDASI PILIHAN"
-    bbox = draw.textbbox((0, 0), badge_text, font=font_badge)
-    bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    bx, by = (W - bw) // 2, 260
-    draw.rounded_rectangle([bx - 40, by - 20, bx + bw + 40, by + bh + 20], radius=40, fill=(239, 68, 68))
-    draw.text((bx, by), badge_text, font=font_badge, fill=(255, 255, 255))
-
-    # 2. Kartu tengah untuk Hook & Nama Produk
-    draw.rounded_rectangle([70, 480, W - 70, 1320], radius=40, fill=(30, 41, 59), outline=(71, 85, 105), width=4)
-
-    hook_bersih = bersihkan_teks(hook) or "Cek Produk Keren Ini!"
-    hook_lines = textwrap.wrap(hook_bersih, width=22)[:5]
-    y_text = 580
-    for line in hook_lines:
-        lb = draw.textbbox((0, 0), line, font=font_hook)
-        lw, lh = lb[2] - lb[0], lb[3] - lb[1]
-        draw.text(((W - lw) // 2, y_text), line, font=font_hook, fill=(255, 255, 255))
-        y_text += lh + 26
-
-    # Garis pemisah tipis
-    draw.line([(200, 1060), (W - 200, 1060)], fill=(100, 116, 139), width=3)
-
-    # Nama produk di bawah garis
-    prod_bersih = bersihkan_teks(nama_produk)[:65]
-    prod_lines = textwrap.wrap(prod_bersih, width=28)[:2]
-    y_prod = 1110
-    for line in prod_lines:
-        lb = draw.textbbox((0, 0), line, font=font_prod)
-        lw, lh = lb[2] - lb[0], lb[3] - lb[1]
-        draw.text(((W - lw) // 2, y_prod), line, font=font_prod, fill=(203, 213, 225))
-        y_prod += lh + 16
-
-    # 3. Tombol CTA Kuning di bawah
-    cta_bersih = bersihkan_teks(cta)
-    cb = draw.textbbox((0, 0), cta_bersih, font=font_cta)
-    cw, ch = cb[2] - cb[0], cb[3] - cb[1]
-    cx, cy = (W - cw) // 2, 1520
-    draw.rounded_rectangle([cx - 50, cy - 30, cx + cw + 50, cy + ch + 30], radius=50, fill=(250, 204, 21))
-    draw.text((cx, cy), cta_bersih, font=font_cta, fill=(15, 23, 42))
-
-    img.save(bg_image)
-
-def render_video():
-    buat_gambar_slide()
-    cmd = [
-        "ffmpeg", "-y",
-        "-loop", "1", "-i", bg_image,
-        "-i", audio_file,
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
-        "-c:a", "aac", "-b:a", "192k",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest",
-        output_video
+def load_font(size: int, bold: bool = False):
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ]
-    subprocess.run(cmd, check=True)
-    ukuran = os.path.getsize(output_video) if os.path.exists(output_video) else 0
-    print(f"Video selesai dibuat: {output_video} ({ukuran} bytes)")
-    if ukuran == 0:
-        raise RuntimeError("File video MP4 hasil render berukuran 0 KB.")
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
 
-def upload_ke_drive():
-    if not upload_url:
-        print("GAS_UPLOAD_URL belum diisi, melewati upload.")
-        return
-    with open(output_video, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("utf-8")
-    data = json.dumps({
-        "id": row_id,
-        "filename": output_video,
-        "file_base64": b64,
-        "link_affiliate": link_affiliate
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        upload_url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req) as res:
-        print("Respon Drive:", res.read().decode("utf-8"))
+def split_sentences(text: str):
+    cleaned = clean_text(text)
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", cleaned) if p.strip()]
+    if not parts:
+        return [cleaned] if cleaned else ["Produk pilihan terbaik untuk kamu."]
+    # Gabungkan kalimat terlalu pendek agar pergantian slide nyaman dilihat
+    merged = []
+    for p in parts:
+        if merged and len(merged[-1]) < 45:
+            merged[-1] = merged[-1] + " " + p
+        else:
+            merged.append(p)
+    return merged[:6]  # Maksimal 6 slide agar transisi tetap rapi
 
-if __name__ == "__main__":
-    asyncio.run(buat_suara())
-    render_video()
-    upload_ke_drive()
-import urllib.request
-import edge_tts
-
-payload = json.loads(os.environ.get("CONTENT_PAYLOAD", "{}"))
-row_id = payload.get("id", "PRD-TEST")
-nama_produk = payload.get("nama_produk", "")
-hook = payload.get("hook", "Cek produk rekomendasi ini!")
-skrip = payload.get("skrip", "Ini adalah video uji coba otomatis.")
-cta = "Cek link di bio / deskripsi!"
-
+# ==========================================
+# 3. BUAT AUDIO VOICEOVER (EDGE-TTS)
+# ==========================================
+voice_text = clean_text(skrip)
 audio_file = "voice.mp3"
-output_video = f"{row_id}.mp4"
-upload_url = os.environ.get("GAS_UPLOAD_URL", "")
-shopee_aff_id = os.environ.get("SHOPEE_AFFILIATE_ID", "")
 
-link_affiliate = ""
-if shopee_aff_id and nama_produk:
-    query = urllib.parse.quote(nama_produk)
-    link_affiliate = f"https://shopee.co.id/search?keyword={query}&af_id={shopee_aff_id}"
-
-def bersihkan_teks(teks):
-    # Hapus karakter khusus yang sering bikin FFmpeg drawtext error/0 KB
-    teks = re.sub(r"[^a-zA-Z0-9\s.,?!-]", "", str(teks))
-    return re.sub(r"\s+", " ", teks).strip()
-
-async def buat_suara():
-    voice = "id-ID-GadisNeural"
-    teks_suara = skrip.strip() if skrip.strip() else "Ini adalah video uji coba otomatis."
-    communicate = edge_tts.Communicate(teks_suara, voice)
+async def generate_voice():
+    communicate = edge_tts.Communicate(voice_text, "id-ID-GadisNeural", rate="+5%")
     await communicate.save(audio_file)
-    if not os.path.exists(audio_file) or os.path.getsize(audio_file) == 0:
-        raise RuntimeError("Audio Edge-TTS gagal dibuat (0 KB).")
 
-def render_video():
-    teks_aman = bersihkan_teks(hook)[:60] or "Rekomendasi Produk Terbaik"
-    cta_aman = bersihkan_teks(cta)
+asyncio.run(generate_voice())
+
+# Hitung durasi audio asli via ffprobe
+def get_duration(path: str) -> float:
     cmd = [
-        "ffmpeg", "-y",
-        "-f", "lavfi", "-i", "color=c=0x111827:s=1080x1920:r=30",
-        "-i", audio_file,
-        "-vf", (
-            f"drawtext=text='{teks_aman}':fontcolor=white:fontsize=56:"
-            f"x=(w-text_w)/2:y=(h-text_h)/2-100:box=1:boxcolor=black@0.5:boxborderw=20,"
-            f"drawtext=text='{cta_aman}':fontcolor=yellow:fontsize=44:"
-            f"x=(w-text_w)/2:y=h-300"
-        ),
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
-        "-c:a", "aac", "-b:a", "192k",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest",
-        output_video
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
     ]
-    subprocess.run(cmd, check=True)
-    ukuran = os.path.getsize(output_video) if os.path.exists(output_video) else 0
-    print(f"Video selesai dibuat: {output_video} ({ukuran} bytes)")
-    if ukuran == 0:
-        raise RuntimeError("File video MP4 hasil render berukuran 0 KB.")
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        return max(float(res.stdout.strip()), 3.0)
+    except Exception:
+        return 15.0
 
-def upload_ke_drive():
-    if not upload_url:
-        print("GAS_UPLOAD_URL belum diisi, melewati upload.")
-        return
-    with open(output_video, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("utf-8")
-    data = json.dumps({
-        "id": row_id,
-        "filename": output_video,
-        "file_base64": b64,
-        "link_affiliate": link_affiliate
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        upload_url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req) as res:
-        print("Respon Drive:", res.read().decode("utf-8"))
+total_duration = get_duration(audio_file)
+print(f"Durasi voiceover: {total_duration:.2f} detik")
 
-if __name__ == "__main__":
-    asyncio.run(buat_suara())
-    render_video()
-    upload_ke_drive()
+# ==========================================
+# 4. BUAT GAMBAR SLIDE DINAMIS (1080x1920)
+# ==========================================
+W, H = 1080, 1920
+
+# Palet warna modern & kontras tinggi (mudah dibaca di layar HP)
+BG_TOP = (15, 23, 42)      # Dark Slate Blue
+BG_BOTTOM = (30, 41, 59)   # Slate
+ACCENT = (250, 204, 21)    # Kuning Cerah (CTA / Highlight)
+ACCENT_2 = (56, 189, 248)  # Biru Muda
+CARD_BG = (255, 255, 255)  # Kartu putih bersih
+TEXT_DARK = (15, 23, 42)
+TEXT_MUTED = (71, 85, 105)
+TEXT_WHITE = (248, 250
